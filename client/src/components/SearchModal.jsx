@@ -52,6 +52,44 @@ function isFreeFullTextBook(book) {
   );
 }
 
+function gutenbergSearchBook(book) {
+  const id = String(book.id);
+  const htmlTextUrl = book.formats?.["text/html"];
+  const authors = Array.isArray(book.authors)
+    ? book.authors.map((author) => author.name).filter((name) => typeof name === "string" && name.trim())
+    : [];
+  if (
+    !/^\d+$/.test(id)
+    || book.copyright !== false
+    || book.media_type !== "Text"
+    || !book.languages?.includes("en")
+    || !authors.length
+  ) return null;
+  try {
+    const url = new URL(htmlTextUrl);
+    if (url.protocol !== "https:" || url.hostname !== "www.gutenberg.org" || url.pathname !== `/ebooks/${id}.html.images`) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return {
+    id,
+    source: "gutenberg",
+    freeReadUrl: `https://www.gutenberg.org/ebooks/${id}`,
+    genres: Array.isArray(book.subjects) ? book.subjects.slice(0, 5) : [],
+    volumeInfo: {
+      title: book.title,
+      authors,
+      description: Array.isArray(book.summaries) ? book.summaries[0] || "" : "",
+      language: "English",
+      imageLinks: {
+        thumbnail: `https://www.gutenberg.org/cache/epub/${id}/pg${id}.cover.medium.jpg`,
+      },
+    },
+  };
+}
+
 export default function SearchModal({ books, onClose, onAdded }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState(FREE_BOOKS);
@@ -77,23 +115,32 @@ export default function SearchModal({ books, onClose, onAdded }) {
       ].join(" ").toLocaleLowerCase().includes(searchTerm));
       setResults(catalogMatches);
       try {
-        const params = new URLSearchParams({
-          q: trimmed,
-          maxResults: "12",
-          printType: "books",
-          filter: "free-ebooks",
-        });
-        const response = await fetch(`https://www.googleapis.com/books/v1/volumes?${params}`, { signal: controller.signal });
-        if (!response.ok) {
-          throw new Error(response.status === 429
-            ? "Google Books search is temporarily rate-limited."
-            : "Online book search is unavailable right now.");
-        }
-        const data = await response.json();
+        const { gutenberg = [], google = [], unavailableSources = [] } = await apiRequest(
+          `/books/search?q=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        const onlineMatches = [
+          ...gutenberg.map(gutenbergSearchBook).filter(Boolean),
+          ...google.filter(isFreeFullTextBook),
+        ];
         const catalogIds = new Set(catalogMatches.map(externalBookIdFor));
-        const fullTextMatches = (data.items || []).filter(isFreeFullTextBook)
-          .filter((book) => !catalogIds.has(externalBookIdFor(book)));
+        const seenIds = new Set(catalogIds);
+        const fullTextMatches = onlineMatches.filter((book) => {
+          const id = externalBookIdFor(book);
+          if (seenIds.has(id)) return false;
+          seenIds.add(id);
+          return true;
+        });
         setResults([...catalogMatches, ...fullTextMatches]);
+        if (unavailableSources.length) {
+          const message = unavailableSources.join(" ");
+          if (catalogMatches.length || fullTextMatches.length) {
+            setNotice(`${message} Showing results from the catalogs that are available.`);
+          } else {
+            setError(message);
+          }
+        }
       } catch (requestError) {
         if (requestError.name !== "AbortError") {
           if (catalogMatches.length) {
@@ -114,14 +161,15 @@ export default function SearchModal({ books, onClose, onAdded }) {
 
   async function addBook(item, shelf) {
     const info = item.volumeInfo || {};
-    setAdding(`${item.id}:${shelf}`);
+    const externalId = externalBookIdFor(item);
+    setAdding(`${externalId}:${shelf}`);
     setError("");
     setNotice("");
     try {
       const { book } = await apiRequest("/books", {
         method: "POST",
         body: JSON.stringify({
-          externalId: externalBookIdFor(item),
+          externalId,
           title: info.title,
           authors: info.authors.filter((author) => typeof author === "string" && author.trim()),
           coverImage: coverFor(item) || "",
@@ -143,7 +191,7 @@ export default function SearchModal({ books, onClose, onAdded }) {
     <div className="overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="search-title">
         <header className="modal-header">
-          <div><span className="eyebrow">Discover free books</span><h2 id="search-title">Search the book world</h2><p>{query.trim().length === 0 ? `${FREE_BOOKS.length} verified books · free full-text and library-borrow titles` : "Free full-text matches and curated library listings"}</p></div>
+          <div><span className="eyebrow">Discover free books</span><h2 id="search-title">Search the book world</h2><p>{query.trim().length === 0 ? `${FREE_BOOKS.length} verified books · free full-text and library-borrow titles` : "Verified full-text titles from Project Gutenberg and Google Books, plus curated library listings"}</p></div>
           <button className="icon-button" aria-label="Close search" onClick={onClose}><X size={18} /></button>
         </header>
         <div className="modal-body">
@@ -159,7 +207,7 @@ export default function SearchModal({ books, onClose, onAdded }) {
               const externalId = externalBookIdFor(item);
               const existing = books.some((book) => book.externalId === externalId);
               return (
-                <article className="search-result" key={item.id}>
+                <article className="search-result" key={externalId}>
                   <SearchCover book={item} />
                   <div>
                     <h3>{info.title}</h3>
@@ -169,7 +217,7 @@ export default function SearchModal({ books, onClose, onAdded }) {
                   <div className="result-actions">
                     {existing ? <span className="already-badge"><Check size={11} /> On your shelf</span> : SHELVES.map((shelf) => (
                       <button key={shelf.value} className="mini-add" disabled={Boolean(adding)} onClick={() => addBook(item, shelf.value)} aria-label={`Add ${info.title || "book"} to ${shelf.label}`}>
-                        {adding === `${item.id}:${shelf.value}` ? "Adding…" : shelf.label}
+                        {adding === `${externalId}:${shelf.value}` ? "Adding…" : shelf.label}
                       </button>
                     ))}
                   </div>

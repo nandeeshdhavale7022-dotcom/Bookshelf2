@@ -6,7 +6,7 @@ import { useAuth } from "../context/useAuth";
 import SearchModal from "../components/SearchModal";
 import FREE_BOOKS, { externalBookIdFor } from "../data/freeBooks";
 
-const CATEGORIES = ["All stories", "Romance", "Mystery", "Adventure", "Gothic", "Fantasy", "Science Fiction", "Historical Fiction", "Literary Fiction", "Comedy", "Business", "Nonfiction", "Classics", "English", "Kannada"];
+const CATEGORIES = ["All stories", "Romance", "Mystery", "Adventure", "Gothic", "Fantasy", "Science Fiction", "Historical Fiction", "Literary Fiction", "Comedy", "Classic Fiction", "Drama", "Business", "Nonfiction", "Classics", "English", "Kannada"];
 
 function DiscoverBookCard({ item, savedBook, adding, pending, onAdd, featured = false }) {
   const [coverFailed, setCoverFailed] = useState(false);

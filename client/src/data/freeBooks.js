@@ -265,6 +265,51 @@ FREE_BOOKS.push({
   },
 });
 
+FREE_BOOKS.push(...[
+  {
+    id: "2600",
+    title: "War and Peace",
+    author: "Leo Tolstoy",
+    genres: ["Historical Fiction"],
+    description: "A sweeping novel of Russian families whose lives are changed by Napoleon's invasion.",
+  },
+  {
+    id: "46",
+    title: "A Christmas Carol",
+    author: "Charles Dickens",
+    genres: ["Classic Fiction"],
+    description: "Ebenezer Scrooge is visited by three spirits who confront him with his past, present, and future.",
+  },
+  {
+    id: "1513",
+    title: "Romeo and Juliet",
+    author: "William Shakespeare",
+    genres: ["Drama"],
+    description: "Two young lovers from feuding families risk everything for a life together.",
+  },
+  {
+    id: "100",
+    title: "The Complete Works of William Shakespeare",
+    author: "William Shakespeare",
+    genres: ["Drama"],
+    description: "A collection of William Shakespeare's plays and poetry, including comedies, tragedies, and histories.",
+  },
+].map(({ id, title, author, genres, description }) => ({
+  id,
+  source: "gutenberg",
+  freeReadUrl: `https://www.gutenberg.org/ebooks/${id}`,
+  genres,
+  volumeInfo: {
+    title,
+    authors: [author],
+    description,
+    language: "English",
+    imageLinks: {
+      thumbnail: `https://www.gutenberg.org/cache/epub/${id}/pg${id}.cover.medium.jpg`,
+    },
+  },
+})));
+
 export function externalBookIdFor(book) {
   if (book.source === "gutenberg") return `gutenberg:${book.id}`;
   if (book.source === "wikisource") return `wikisource:commons:${book.id}`;

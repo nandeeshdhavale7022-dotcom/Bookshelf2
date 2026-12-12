@@ -49,7 +49,66 @@ function makeKavirajamargaReaderHtml() {
   return `<!doctype html><html lang="kn"><head><meta charset="utf-8"></head><body>${pages}</body></html>`;
 }
 
+async function fetchSearchResults(url, provider, resultKey) {
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  } catch (error) {
+    throw new Error(error.name === "TimeoutError"
+      ? `${provider} search timed out.`
+      : `${provider} search is unavailable right now.`);
+  }
+  if (!response.ok) {
+    throw new Error(response.status === 429
+      ? `${provider} search is temporarily rate-limited.`
+      : `${provider} search request failed (${response.status}).`);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(`${provider} returned an invalid search response.`);
+  }
+  return Array.isArray(data[resultKey]) ? data[resultKey] : [];
+}
+
 router.use(requireAuth);
+
+router.get("/search", async (req, res, next) => {
+  const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (query.length < 2 || query.length > 100) {
+    return res.status(400).json({ message: "Search queries must be between 2 and 100 characters." });
+  }
+
+  const gutenbergUrl = new URL("https://gutendex.com/books/");
+  gutenbergUrl.searchParams.set("search", query);
+  gutenbergUrl.searchParams.set("languages", "en");
+  const googleBooksUrl = new URL("https://www.googleapis.com/books/v1/volumes");
+  googleBooksUrl.searchParams.set("q", query);
+  googleBooksUrl.searchParams.set("maxResults", "12");
+  googleBooksUrl.searchParams.set("printType", "books");
+  googleBooksUrl.searchParams.set("filter", "free-ebooks");
+
+  try {
+    const [gutenbergResult, googleBooksResult] = await Promise.allSettled([
+      fetchSearchResults(gutenbergUrl, "Project Gutenberg", "results"),
+      fetchSearchResults(googleBooksUrl, "Google Books", "items"),
+    ]);
+    const unavailableSources = [gutenbergResult, googleBooksResult]
+      .filter((result) => result.status === "rejected")
+      .map((result) => result.reason.message);
+    if (unavailableSources.length === 2) {
+      return res.status(502).json({ message: "Book search providers are unavailable.", unavailableSources });
+    }
+    return res.json({
+      gutenberg: gutenbergResult.status === "fulfilled" ? gutenbergResult.value : [],
+      google: googleBooksResult.status === "fulfilled" ? googleBooksResult.value : [],
+      unavailableSources,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.get("/", async (req, res, next) => {
   try {
